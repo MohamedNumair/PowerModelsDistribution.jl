@@ -1,7 +1,7 @@
 "strips lines that are either commented (block or single) or empty"
 function _strip_lines!(lines::Vector{String})::Vector{String}
     blockComment = false
-    for (i,line) in enumerate(lines)
+    for (i, line) in enumerate(lines)
         if startswith(line, "/*") || endswith(line, "*/")
             blockComment = !blockComment
             lines[i] = ""
@@ -23,7 +23,7 @@ everything lowercase, changing `~` or `m` to `more`, and stripping comments
 """
 function _sanatize_line(line::String)::String
     # strip comments, spaces, make lowercase
-    string(lowercase(replace(replace(strip(split(strip(line), r"(\s*(?:\/\/|!))")[1], ['\r', '\n']), r"^[~m]\s+"=>"more "), r"\s*=\s*"=>"=")))
+    string(lowercase(replace(replace(strip(split(strip(line), r"(\s*(?:\/\/|!))")[1], ['\r', '\n']), r"^[~m]\s+" => "more "), r"\s*=\s*" => "=")))
 end
 
 
@@ -56,7 +56,7 @@ end
 
 ""
 function _parse_dss_obj_type_name(dss_obj_type_name::AbstractString)::Vector{String}
-    obj_type_name = string.(split(replace(replace(dss_obj_type_name, "\""=>""), "\'"=>""), '.'; limit=2))
+    obj_type_name = string.(split(replace(replace(dss_obj_type_name, "\"" => ""), "\'" => ""), '.'; limit=2))
 end
 
 
@@ -143,12 +143,12 @@ end
 
 ""
 function _parse_dss_cmd_redirect!(data_dss::DssRawModel, line::String, line_number::Int)::Union{Nothing,DssRawModel}
-    file = replace(line, r"(redirect|compile)\s*"=>"")
-    file_path = FilePaths.Path(strip(file, ['(',')']))
+    file = line
+    file_path = FilePaths.Path(strip(file, ['(', ')']))
     current_file = data_dss.filename[end]
 
     if !(joinpath(file_path...) in data_dss.filename)
-        full_path = joinpath(data_dss.current_state.base_path, file_path)
+        full_path = joinpath(FilePaths.Path(dirname(current_file)), file_path)
         @info "Redirecting to '$(joinpath(file_path...))' on line $line_number in '$(basename(current_file))'"
         data_dss = parse_raw_dss(full_path, data_dss)
     end
@@ -163,11 +163,11 @@ _parse_dss_cmd_compile!(data_dss::DssRawModel, line::String, line_number::Int) =
 function _parse_match_element(rmatch::RegexMatch, dss_obj_type::String; prev_k::String="")::Pair{String,String}
     k = rmatch.captures[2]
     if isnothing(k)
-        prop_keys = String[x for x in filter(x->x!="name", string.(fieldnames(getfield(PowerModelsDistribution, Symbol("Dss$(titlecase(dss_obj_type))")))))]
+        prop_keys = String[x for x in filter(x -> x != "name", string.(fieldnames(getfield(PowerModelsDistribution, Symbol("Dss$(titlecase(dss_obj_type))")))))]
         if isempty(prev_k)
             k = prop_keys[1]
         else
-            k = circshift(prop_keys, -(findfirst(x->x==prev_k, prop_keys)))[1]
+            k = circshift(prop_keys, -(findfirst(x -> x == prev_k, prop_keys)))[1]
         end
     end
 
@@ -207,10 +207,10 @@ end
 
 ""
 function _parse_dss_cmd_buscoords!(data_dss::DssRawModel, file::String, line_number::Int)::Nothing
-    file_path = split(strip(file, ['(',')']), r"[\\|\/]")
-    full_path = joinpath(data_dss.current_state.base_path, file_path...)
+    file_path = FilePaths.Path(strip(file, ['(', ')']))
+    current_file = data_dss.filename[end]
+    full_path = joinpath(FilePaths.Path(dirname(current_file)), file_path)
 
-    @info "Reading Buscoords in '$(basename(full_path))' on line $(line_number) in '$(basename(data_dss.current_state.current_file))'"
     open(first(Glob.glob([Glob.FilenameMatch(basename(full_path), "i")], string(dirname(full_path)))), "r") do io
         buscoords = _parse_dss_cmd_buscoords(io)
         for bc in buscoords
@@ -223,7 +223,7 @@ end
 ""
 function _parse_dss_cmd_buscoords(io::IO)::Vector{DssBuscoords}
     buscoords = DssBuscoords[]
-    for line in filter(x->!isempty(x), _strip_lines!(_sanatize_line.(readlines(io))))
+    for line in filter(x -> !isempty(x), _strip_lines!(_sanatize_line.(readlines(io))))
         bus, x, y = split(line, _dss_cmd_buscoords_regex; limit=3)
         push!(buscoords, DssBuscoords(bus, parse(Float64, strip(x, [','])), parse(Float64, strip(y, [',', '\r']))))
     end
@@ -252,7 +252,7 @@ end
 function _parse_dss_cmd_disable!(data_dss::DssRawModel, line::String, line_number::Int)::Nothing
     dss_obj_type, dss_obj_name = _parse_dss_obj_type_name(line)
 
-    push!(data_dss[dss_obj_type][dss_obj_name], "enabled"=>false)
+    push!(data_dss[dss_obj_type][dss_obj_name], "enabled" => false)
 end
 
 
@@ -260,7 +260,7 @@ end
 function _parse_dss_cmd_enable!(data_dss::DssRawModel, line::String, line_number::Int)::Nothing
     dss_obj_type, dss_obj_name = _parse_dss_obj_type_name(line)
 
-    push!(data_dss[dss_obj_type][dss_obj_name], "enabled"=>true)
+    push!(data_dss[dss_obj_type][dss_obj_name], "enabled" => true)
 end
 
 
@@ -320,6 +320,11 @@ function parse_raw_dss(io::IO, data::DssRawModel)::DssRawModel
         else
             continue
         end
+    end
+
+    pop!(data.filename)
+    if !isempty(data.filename)
+        data.current_state.current_file = FilePaths.Path(data.filename[end])
     end
 
     return data
