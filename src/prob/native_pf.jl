@@ -769,16 +769,39 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
             else
                 y_prim = diagm(y0)
             end
+            
+            # precalculated IMPEDANCE load equivalent in case of voltage out of bounds
+            g_imp = load["pd"] ./ load["vnom_kv"]^2
+            b_imp = -load["qd"] ./ load["vnom_kv"]^2
+            y_imp = g_imp + im * b_imp
+            if explicit_neutral
+                y_prim_imp = [diagm(y_imp) -y_imp; -transpose(y_imp) sum(y_imp)]
+            else
+                y_prim_imp = diagm(y_imp)
+            end
+
+            vmin = get(load, "vmin", 0.9)
+            vmax = get(load, "vmax", 1.1)
+
             if load["model"] == POWER
                 c_nl_func = function (v_bt)
-                    sd = load["pd"] + im * load["qd"]
                     if explicit_neutral
                         vd = v_bt[1:end-1] .- v_bt[end]
+                    else
+                        vd = v_bt
+                    end
+
+                    if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        return (y_prim_imp - y_prim) * v_bt
+                    end
+
+                    sd = load["pd"] + im * load["qd"]
+                    if explicit_neutral
                         cd = conj.(sd ./ vd)
                         cd_bus = [cd..., -sum(cd)]
                         return -(cd_bus .- y_prim * v_bt)
                     else
-                        vd = v_bt
                         cd = conj.(sd ./ vd)
                         cd_bus = cd
                         return -(cd_bus .- y_prim * v_bt)
@@ -791,17 +814,23 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
                 c_nl_func = function (v_bt)
                     if explicit_neutral
                         vd = v_bt[1:end-1] .- v_bt[end]
-                        pd = load["pd"] .* (abs.(vd) ./ load["vnom_kv"])
-                        qd = load["qd"] .* (abs.(vd) ./ load["vnom_kv"])
-                        sd = pd + im * qd
+                    else
+                        vd = v_bt
+                    end
+                    
+                    if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        return (y_prim_imp - y_prim) * v_bt
+                    end
+
+                    pd = load["pd"] .* (abs.(vd) ./ load["vnom_kv"])
+                    qd = load["qd"] .* (abs.(vd) ./ load["vnom_kv"])
+                    sd = pd + im * qd
+                    if explicit_neutral
                         cd = conj.(sd ./ vd)
                         cd_bus = [cd..., -sum(cd)]
                         return -(cd_bus .- y_prim * v_bt)
                     else
-                        vd = v_bt
-                        pd = load["pd"] .* (abs.(vd) ./ load["vnom_kv"])
-                        qd = load["qd"] .* (abs.(vd) ./ load["vnom_kv"])
-                        sd = pd + im * qd
                         cd = conj.(sd ./ vd)
                         cd_bus = cd
                         return -(cd_bus .- y_prim * v_bt)
@@ -814,17 +843,23 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
                 c_nl_func = function (v_bt)
                     if explicit_neutral
                         vd = v_bt[1:end-1] .- v_bt[end]
-                        pd = load["pd"] .* (abs.(vd) ./ load["vnom_kv"]) .^ load["alpha"]
-                        qd = load["qd"] .* (abs.(vd) ./ load["vnom_kv"]) .^ load["beta"]
-                        sd = pd + im * qd
+                    else
+                        vd = v_bt
+                    end
+
+                    if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        return (y_prim_imp - y_prim) * v_bt
+                    end
+
+                    pd = load["pd"] .* (abs.(vd) ./ load["vnom_kv"]) .^ load["alpha"]
+                    qd = load["qd"] .* (abs.(vd) ./ load["vnom_kv"]) .^ load["beta"]
+                    sd = pd + im * qd
+                    if explicit_neutral
                         cd = conj.(sd ./ vd)
                         cd_bus = [cd..., -sum(cd)]
                         return -(cd_bus .- y_prim * v_bt)
                     else
-                        vd = v_bt
-                        pd = load["pd"] .* (abs.(vd) ./ load["vnom_kv"]) .^ load["alpha"]
-                        qd = load["qd"] .* (abs.(vd) ./ load["vnom_kv"]) .^ load["beta"]
-                        sd = pd + im * qd
                         cd = conj.(sd ./ vd)
                         cd_bus = cd
                         return -(cd_bus .- y_prim * v_bt)
@@ -856,10 +891,25 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
             c0 = conj.(sd0 ./ vd0)
             y0 = c0 ./ vd0
             y_prim = Md' * diagm(0 => y0) * Md
+
+            g_imp = load["pd"] ./ load["vnom_kv"]^2
+            b_imp = -load["qd"] ./ load["vnom_kv"]^2
+            y_imp = g_imp + im * b_imp
+            y_prim_imp = Md' * diagm(0 => y_imp) * Md
+
+            vmin = get(load, "vmin", 0.9)
+            vmax = get(load, "vmax", 1.1)
+
             if load["model"] == POWER
                 c_nl_func = function (v_bt)
-                    sd = load["pd"] + im * load["qd"]
                     vd = Md * v_bt
+
+                    if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        return (y_prim_imp - y_prim) * v_bt
+                    end
+
+                    sd = load["pd"] + im * load["qd"]
                     cd = conj.(sd ./ vd)
                     cd_bus = Md' * cd
                     return -(cd_bus .- y_prim * v_bt)
@@ -870,6 +920,12 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
             elseif load["model"] == CURRENT
                 c_nl_func = function (v_bt)
                     vd = Md * v_bt
+
+                    if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        return (y_prim_imp - y_prim) * v_bt
+                    end
+
                     pd = load["pd"] .* (abs.(vd) ./ load["vnom_kv"])
                     qd = load["qd"] .* (abs.(vd) ./ load["vnom_kv"])
                     sd = pd + im * qd
@@ -883,6 +939,12 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
             elseif load["model"] == EXPONENTIAL
                 c_nl_func = function (v_bt)
                     vd = Md * v_bt
+
+                    if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        return (y_prim_imp - y_prim) * v_bt
+                    end
+
                     pd = load["pd"] .* (abs.(vd) ./ load["vnom_kv"]) .^ load["alpha"]
                     qd = load["qd"] .* (abs.(vd) ./ load["vnom_kv"]) .^ load["beta"]
                     sd = pd + im * qd
