@@ -596,28 +596,38 @@ end
 Transformer component interface outputs transformer primitive Y matrix (See https://arxiv.org/abs/2305.04405 Section 4.3).
 """
 function _cpf_transformer_interface(tr::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any}, explicit_neutral::Bool, line_vbase::Dict{String,<:Any}, sbase::Real)
+    @debug "Transformer $(tr["index"]): $(tr["source_id"]) configuration: $(tr["configuration"])"
     f_ns = [(tr["f_bus"], t) for t in tr["f_connections"]]
     t_ns = [(tr["t_bus"], t) for t in tr["t_connections"]]
     ts = tr["tm_set"] * tr["tm_nom"] * tr["polarity"]
+    @debug "Transformer $(tr["source_id"]) calculated turns ratios (ts): $ts"
 
     vbase = tr["f_vbase"] * 1000
-    sbase = tr["sm_ub"] * 1000
+    sbase = tr["sm_ub"] * 1000 #TODO: use the overall base m
     zbase = vbase^2 / sbase / length(tr["t_connections"])
     ppm = -1e-6 / zbase / 2
 
+    @debug "Transformer $(tr["source_id"]) vbase: $vbase, sbase: $sbase, zbase: $zbase, ppm: $ppm"
+
     if tr["configuration"] == WYE && explicit_neutral
+        @debug "Transformer $(tr["source_id"]) WYE-WYE with explicit neutral"
         npairs_fr = [(f_ns[i], f_ns[end]) for i in eachindex(f_ns[1:end-1])]
         npairs_to = [(t_ns[i], t_ns[end]) for i in eachindex(t_ns[1:end-1])]
         bts, nr_vns, Y = _compose_yprim_banked_ideal_transformers_Yy(ts, npairs_fr, npairs_to, ppm)
     elseif tr["configuration"] == WYE && !explicit_neutral
+        @debug "Transformer $(tr["source_id"]) WYE-WYE without explicit neutral"
         npairs_fr = [(f_ns[i], f_ns[i]) for i in eachindex(f_ns)]
         npairs_to = [(t_ns[i], t_ns[i]) for i in eachindex(t_ns)]
         bts, nr_vns, Y = _compose_yprim_banked_ideal_transformers_Ygyg(ts, npairs_fr, npairs_to, ppm)
     elseif tr["configuration"] == DELTA
+        @debug "Transformer $(tr["source_id"]) DELTA-WYE"
         @assert length(f_ns) == 3
         npairs_fr = [(f_ns[1], f_ns[2]), (f_ns[2], f_ns[3]), (f_ns[3], f_ns[1])]
         npairs_to = [(t_ns[i], t_ns[i]) for i in eachindex(t_ns)]
+        @debug "npairs_fr: $npairs_fr npairs_to: $npairs_to"
         bts, nr_vns, Y = _compose_yprim_banked_ideal_transformers_Dyg(ts, npairs_fr, npairs_to, ppm)
+        @debug "Transformer $(tr["source_id"]) bts: $bts nr_vns: $nr_vns Y:"
+        @debug Y
     else
         error("Transformer " * tr["source_id"] * " configuration " * tr["configuration"] * " unknown")
     end
@@ -793,7 +803,7 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
                     end
 
                     if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
-                        @debug "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
                         return (y_prim_imp - y_prim) * v_bt
                     end
 
@@ -820,7 +830,7 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
                     end
                     
                     if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
-                        @debug "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
                         return (y_prim_imp - y_prim) * v_bt
                     end
 
@@ -849,7 +859,7 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
                     end
 
                     if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
-                        @debug "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
                         return (y_prim_imp - y_prim) * v_bt
                     end
 
@@ -906,7 +916,7 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
                     vd = Md * v_bt
 
                     if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
-                        @debug "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
                         return (y_prim_imp - y_prim) * v_bt
                     end
 
@@ -923,7 +933,7 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
                     vd = Md * v_bt
 
                     if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
-                        @debug "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
                         return (y_prim_imp - y_prim) * v_bt
                     end
 
@@ -942,7 +952,7 @@ function _cpf_load_interface(load::Dict{String,<:Any}, v_start::Dict{<:Any,<:Any
                     vd = Md * v_bt
 
                     if any(abs.(vd) ./ load["vnom_kv"] .< vmin) || any(abs.(vd) ./ load["vnom_kv"] .> vmax)
-                        @debug "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
+                        @warn "Load $(load["source_id"]) voltage magnitude out of bounds. abs.(vd) / load[\"vnom_kv\"]  = $(abs.(vd)) / $(load["vnom_kv"]) = $(abs.(vd) ./ load["vnom_kv"]), limits = [$vmin, $vmax]"
                         return (y_prim_imp - y_prim) * v_bt
                     end
 
